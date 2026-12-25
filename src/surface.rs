@@ -21,6 +21,10 @@ pub enum DrawMode {
     Blur,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Wayland/Vulkan surface does not support required present mode Mailbox")]
+pub(crate) struct UnsupportedMailbox;
+
 pub struct SurfaceEntry {
     surface: Option<wgpu::Surface<'static>>,
     layer: LayerSurface,
@@ -126,6 +130,10 @@ impl SurfaceEntry {
         if caps.formats.is_empty() {
             bail!("surface has no supported formats");
         }
+        let present_mode = wgpu::PresentMode::Mailbox;
+        if !caps.present_modes.contains(&present_mode) {
+            return Err(UnsupportedMailbox.into());
+        }
         let format = caps
             .formats
             .iter()
@@ -138,14 +146,17 @@ impl SurfaceEntry {
             })
             .or_else(|| caps.formats.iter().copied().find(|f| !f.is_srgb()))
             .unwrap_or(caps.formats[0]);
-        let mut cfg = surface
-            .get_default_config(adapter, size.width, size.height)
-            .ok_or_else(|| anyhow!("no default surface configuration"))?;
-        cfg.format = format;
-        cfg.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        cfg.present_mode = wgpu::PresentMode::Fifo;
-        cfg.desired_maximum_frame_latency = 2;
-        cfg.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+        let cfg = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: size.width,
+            height: size.height,
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: Vec::new(),
+        };
         surface.configure(device, &cfg);
         self.format = format;
         self.size = size;

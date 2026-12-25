@@ -25,7 +25,7 @@ use crate::frame::VideoFrame;
 use crate::priority::{self, GameScheduling};
 use crate::render::{GpuFrame, Renderer};
 use crate::size::Size;
-use crate::surface::{DrawMode, OutputPair, SurfaceFactory};
+use crate::surface::{DrawMode, OutputPair, SurfaceFactory, UnsupportedMailbox};
 use crate::worker::Worker;
 
 struct RetiredFrame {
@@ -244,8 +244,8 @@ impl App {
             DrawMode::Blur => pair.blur_mut(),
         };
         entry.layer().wl_surface().set_buffer_scale(scale as i32);
-        if let Err(e) = entry.configure(&self.device, &self.adapter, physical) {
-            tracing::warn!(error = %format!("{e:#}"), "surface configure failed");
+        if let Err(error) = entry.configure(&self.device, &self.adapter, physical) {
+            report_surface_error(&mut self.fatal, pair.name(), "configure", error);
             return;
         }
         tracing::debug!(
@@ -266,7 +266,7 @@ impl App {
         if matches!(mode, DrawMode::Blur) {
             self.renderer.ensure_blur(&self.device, &self.queue, &frame);
         }
-        if let Err(e) = entry.present(
+        if let Err(error) = entry.present(
             &mut self.renderer,
             &self.device,
             &self.queue,
@@ -274,7 +274,7 @@ impl App {
             mode,
             &frame,
         ) {
-            tracing::warn!(error = %format!("{e:#}"), "present failed");
+            report_surface_error(&mut self.fatal, pair.name(), "present", error);
         }
         self.after_submit();
     }
@@ -323,12 +323,13 @@ impl App {
             queue,
             adapter,
             overview_open,
+            fatal,
             ..
         } = self;
         for pair in outputs.values_mut() {
             let live_needs = force || pair.live().last_seq() != Some(frame.seq);
             if live_needs {
-                if let Err(e) = pair.live_mut().present(
+                if let Err(error) = pair.live_mut().present(
                     renderer,
                     device,
                     queue,
@@ -336,17 +337,13 @@ impl App {
                     DrawMode::Live,
                     &frame,
                 ) {
-                    tracing::warn!(
-                        output = %pair.name(),
-                        error = %format!("{e:#}"),
-                        "live present failed"
-                    );
+                    report_surface_error(fatal, pair.name(), "live present", error);
                 }
             }
             if *overview_open && pair.blur().configured() && blur_valid {
                 let blur_needs = force || pair.blur().last_seq() != Some(frame.seq);
                 if blur_needs {
-                    if let Err(e) = pair.blur_mut().present(
+                    if let Err(error) = pair.blur_mut().present(
                         renderer,
                         device,
                         queue,
@@ -354,11 +351,7 @@ impl App {
                         DrawMode::Blur,
                         &frame,
                     ) {
-                        tracing::warn!(
-                            output = %pair.name(),
-                            error = %format!("{e:#}"),
-                            "blur present failed"
-                        );
+                        report_surface_error(fatal, pair.name(), "blur present", error);
                     }
                 }
             }
@@ -503,6 +496,19 @@ impl App {
             self.remove_output(&key);
         }
     }
+}
+
+fn report_surface_error(
+    fatal: &mut Option<String>,
+    output: &str,
+    operation: &str,
+    error: anyhow::Error,
+) {
+    if error.is::<UnsupportedMailbox>() {
+        *fatal = Some(format!("output {output}: {error:#}"));
+        return;
+    }
+    tracing::warn!(output, error = %format!("{error:#}"), "surface {operation} failed");
 }
 
 pub fn trim_heap() {

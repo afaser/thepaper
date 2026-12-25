@@ -27,7 +27,7 @@ per frame.
 | --- | --- |
 | Compositor | niri 26.04+ with `OverviewOpenedOrClosed` in the IPC event stream |
 | Session | Wayland; `zwlr_layer_shell_v1`, `wl_output`, `wl_compositor` |
-| GPU | Vulkan adapter exposing `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier` and the immediates feature |
+| GPU | Vulkan adapter exposing `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier` and the immediates feature; Wayland/Vulkan driver supporting the `Mailbox` present mode on both surfaces of every output |
 | Video decode | VA-API hardware decode on a DRM render node (8-bit NV12 output; 10-bit/P010 input is not supported) |
 | Tools | `ffmpeg`, `ffprobe`, `vainfo` on `PATH` (provided by the flake) |
 | Game Mode | `gamemoded` on the session bus (optional; absence means "no games") |
@@ -243,8 +243,10 @@ decoding is never used.
   metadata, then cover-scales to the surface.
 - A DMA-BUF texture cache is keyed by buffer inode and bounded to 32 entries.
   Up to three submitted frames are tracked until GPU work completes.
-- Present mode is `Fifo`; `desired_maximum_frame_latency` is 2. Surface
-  formats prefer `Bgra8Unorm`/`Rgba8Unorm`.
+- The background and overview surfaces use `Mailbox`. A newer frame can
+  replace one waiting to be displayed. If either surface lacks `Mailbox`
+  support at startup or when an output is added, `thepaper` names the output
+  and exits with an error. There is no fallback to `Fifo` or any other mode.
 - The overview blur is a separable two-pass Gaussian. Sample spacing is
   `max(blur_radius / 6, 0.5)`. The result is cached per frame sequence; no blur
   passes run while the overview is closed.
